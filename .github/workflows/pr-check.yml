@@ -15,11 +15,16 @@ concurrency:
 jobs:
   pr-security-and-build:
     name: Security Gate & Unsigned iOS Build
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Print Xcode & iOS SDK version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Run static security & integrity gate
         run: python3 scripts/ci_security_check.py

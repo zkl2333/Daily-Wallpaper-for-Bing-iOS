@@ -34,10 +34,18 @@ concurrency:
 
 jobs:
   testflight-release:
-    name: Build, Sign & Upload TestFlight
+    name: Build, Sign & Upload iOS TestFlight (xcode-27)
     if: github.event_name == 'workflow_dispatch' || vars.AUTO_TESTFLIGHT == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 25
+    outputs:
+      marketing_version: ${{ steps.meta.outputs.marketing_version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      head_sha_full: ${{ steps.meta.outputs.head_sha_full }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+      distribute_external: ${{ steps.meta.outputs.distribute_external }}
+      test_notes: ${{ steps.meta.outputs.test_notes }}
+      uploaded: ${{ steps.upload.outputs.uploaded }}
     env:
       APP_BUNDLE_ID: com.zkl2333.dailywallpaper
       WIDGET_BUNDLE_ID: com.zkl2333.dailywallpaper.widget
@@ -47,8 +55,19 @@ jobs:
       DISTRIBUTE_EXTERNAL: ${{ github.event_name == 'workflow_dispatch' && inputs.distribute_external || false }}
       TEST_NOTES: ${{ github.event_name == 'workflow_dispatch' && inputs.test_notes || '' }}
     steps:
+      - name: Validate release branch guard
+        if: ${{ env.DRY_RUN != 'true' && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Production TestFlight releases (dry_run=false) are only allowed on refs/heads/main (current ref: ${GITHUB_REF}). Re-run with dry_run=true to validate non-main branches." >&2
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Print Xcode & iOS SDK version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Run static security & integrity gate
         run: python3 scripts/ci_security_check.py
@@ -146,6 +165,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Resolve build number & ensure App/Widget provisioning profiles
+        id: meta
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -195,7 +215,9 @@ jobs:
           cp "$APP_PROFILE_PATH" "$XCODE_PROFILES_DIR/${APP_PROFILE_UUID}.mobileprovision"
           cp "$WIDGET_PROFILE_PATH" "$XCODE_PROFILES_DIR/${WIDGET_PROFILE_UUID}.mobileprovision"
 
-          echo "[ok] Version=$MARKETING_VERSION Build=$BUILD_NUMBER"
+          HEAD_SHA_FULL=$(git rev-parse HEAD)
+
+          echo "[ok] Version=$MARKETING_VERSION Build=$BUILD_NUMBER @ $HEAD_SHA_FULL"
           echo "[ok] App Profile:    $APP_PROFILE_NAME ($APP_PROFILE_UUID)"
           echo "[ok] Widget Profile: $WIDGET_PROFILE_NAME ($WIDGET_PROFILE_UUID)"
 
@@ -207,6 +229,17 @@ jobs:
             echo "WIDGET_PROFILE_NAME=$WIDGET_PROFILE_NAME"
             echo "WIDGET_PROFILE_UUID=$WIDGET_PROFILE_UUID"
           } >> "$GITHUB_ENV"
+
+          {
+            echo "marketing_version=$MARKETING_VERSION"
+            echo "build_number=$BUILD_NUMBER"
+            echo "head_sha_full=$HEAD_SHA_FULL"
+            echo "dry_run=$DRY_RUN"
+            echo "distribute_external=$DISTRIBUTE_EXTERNAL"
+            echo "test_notes<<EOF_NOTES"
+            printf '%s\n' "${TEST_NOTES:-}"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Archive signed iOS application
         run: |
@@ -302,19 +335,102 @@ jobs:
           echo "  App:    $APP_BID v$APP_VER ($APP_BUILD)"
           echo "  Widget: $WIDGET_BID v$WIDGET_VER ($WIDGET_BUILD)"
 
-      - name: Upload to TestFlight & finalize ASC metadata
-        if: env.DRY_RUN != 'true'
+      - name: Upload IPA to App Store Connect (TestFlight)
+        id: upload
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            echo "[skip] dry_run=true; skipping TestFlight upload"
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           API_PRIVATE_KEYS_DIR="$ASC_KEYS_DIR" xcrun altool \
             --upload-app \
             --type ios \
             --file "$IPA_PATH" \
             --apiKey "$ASC_KEY_ID" \
             --apiIssuer "$ASC_ISSUER_ID"
+
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write dry-run summary
+        if: success() && env.DRY_RUN == 'true'
+        run: |
+          {
+            echo "## Daily Wallpaper for Bing — TestFlight Dry Run"
+            echo ""
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Runner | \`xcode-27\` |"
+            echo "| Mode | Dry Run (no upload) |"
+            echo "| Version | \`${MARKETING_VERSION}\` (\`${BUILD_NUMBER}\`) |"
+            echo "| App Bundle ID | \`${APP_BUNDLE_ID}\` |"
+            echo "| Widget Bundle ID | \`${WIDGET_BUNDLE_ID}\` |"
+            echo "| Team ID | \`${APPLE_TEAM_ID}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keychain, profiles and secrets
+        if: always()
+        run: |
+          set +e
+          if [ -n "${KC_PATH:-}" ] && [ -f "$KC_PATH" ]; then
+            security delete-keychain "$KC_PATH" || true
+          fi
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            [ -n "${APP_PROFILE_UUID:-}" ] && rm -f "$dir/${APP_PROFILE_UUID}.mobileprovision"
+            [ -n "${WIDGET_PROFILE_UUID:-}" ] && rm -f "$dir/${WIDGET_PROFILE_UUID}.mobileprovision"
+          done
+          rm -rf "$RUNNER_TEMP/asc_keys" "$RUNNER_TEMP/signing" "$RUNNER_TEMP/ipa_inspect" "$RUNNER_TEMP/ExportOptions.plist"
+
+  asc-post-upload:
+    name: Wait for ASC VALID, Update Beta Notes & Distribute (ubuntu-latest)
+    needs: testflight-release
+    if: ${{ needs.testflight-release.result == 'success' && needs.testflight-release.outputs.uploaded == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_BUNDLE_ID: com.zkl2333.dailywallpaper
+      WIDGET_BUNDLE_ID: com.zkl2333.dailywallpaper.widget
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || 'FF626RNCT6' }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      MARKETING_VERSION: ${{ needs.testflight-release.outputs.marketing_version }}
+      BUILD_NUMBER: ${{ needs.testflight-release.outputs.build_number }}
+      HEAD_SHA_FULL: ${{ needs.testflight-release.outputs.head_sha_full }}
+      DISTRIBUTE_EXTERNAL: ${{ needs.testflight-release.outputs.distribute_external }}
+      TEST_NOTES: ${{ needs.testflight-release.outputs.test_notes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python environment for ASC API helper
+        run: |
+          set -euo pipefail
+          VENV_DIR="$RUNNER_TEMP/asc-venv"
+          python3 -m venv "$VENV_DIR"
+          "$VENV_DIR/bin/pip" install --quiet --upgrade pip
+          "$VENV_DIR/bin/pip" install --quiet PyJWT cryptography
+          echo "ASC_PYTHON=$VENV_DIR/bin/python" >> "$GITHUB_ENV"
+
+      - name: Wait for ASC VALID, set release notes & optional external distribution
+        id: asc
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          ASC_KEYS_DIR="$RUNNER_TEMP/asc_keys"
+          mkdir -p "$ASC_KEYS_DIR"
+          chmod 700 "$ASC_KEYS_DIR"
+
+          ASC_P8_PATH="$ASC_KEYS_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$ASC_P8_PATH"
+          chmod 600 "$ASC_P8_PATH"
 
           BUILD_ID=$("$ASC_PYTHON" scripts/asc_release.py wait-valid \
             --key-id "$ASC_KEY_ID" \
@@ -323,9 +439,7 @@ jobs:
             --app-id "$ASC_APP_ID" \
             --marketing-version "$MARKETING_VERSION" \
             --build-number "$BUILD_NUMBER" \
-            --timeout-seconds 1200)
-
-          echo "ASC_BUILD_ID=$BUILD_ID" >> "$GITHUB_ENV"
+            --timeout-seconds 1500)
 
           if [ -n "${TEST_NOTES:-}" ]; then
             "$ASC_PYTHON" scripts/asc_release.py set-notes \
@@ -348,9 +462,13 @@ jobs:
               --json)
             EXT_STATE=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1]).get("externalBuildState","UNKNOWN"))' "$EXT_JSON")
           fi
-          echo "EXT_STATE=$EXT_STATE" >> "$GITHUB_ENV"
 
-      - name: Write release summary
+          {
+            echo "build_id=$BUILD_ID"
+            echo "external_state=$EXT_STATE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write TestFlight release summary
         if: success()
         run: |
           {
@@ -358,25 +476,18 @@ jobs:
             echo ""
             echo "| Item | Value |"
             echo "| --- | --- |"
-            echo "| Mode | $([ "${DRY_RUN:-false}" = "true" ] && echo "Dry Run (no upload)" || echo "Uploaded to TestFlight") |"
+            echo "| Build Runner | \`xcode-27\` |"
+            echo "| Post-Upload Runner | \`ubuntu-latest\` (decoupled from macOS runner) |"
             echo "| Version | \`${MARKETING_VERSION}\` (\`${BUILD_NUMBER}\`) |"
             echo "| App Bundle ID | \`${APP_BUNDLE_ID}\` |"
             echo "| Widget Bundle ID | \`${WIDGET_BUNDLE_ID}\` |"
             echo "| Team ID | \`${APPLE_TEAM_ID}\` |"
-            echo "| ASC Build ID | \`${ASC_BUILD_ID:-N/A}\` |"
-            echo "| External Distribution | \`${EXT_STATE:-skipped}\` |"
-            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| ASC App ID | \`${ASC_APP_ID}\` |"
+            echo "| ASC Build ID | \`${{ steps.asc.outputs.build_id }}\` |"
+            echo "| External Distribution | \`${{ steps.asc.outputs.external_state }}\` |"
+            echo "| Commit | \`${HEAD_SHA_FULL}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Clean up temporary keychain, profiles and secrets
+      - name: Clean up temporary ASC private key
         if: always()
-        run: |
-          set +e
-          if [ -n "${KC_PATH:-}" ] && [ -f "$KC_PATH" ]; then
-            security delete-keychain "$KC_PATH" || true
-          fi
-          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-            [ -n "${APP_PROFILE_UUID:-}" ] && rm -f "$dir/${APP_PROFILE_UUID}.mobileprovision"
-            [ -n "${WIDGET_PROFILE_UUID:-}" ] && rm -f "$dir/${WIDGET_PROFILE_UUID}.mobileprovision"
-          done
-          rm -rf "$RUNNER_TEMP/asc_keys" "$RUNNER_TEMP/signing" "$RUNNER_TEMP/ipa_inspect" "$RUNNER_TEMP/ExportOptions.plist"
+        run: rm -rf "$RUNNER_TEMP/asc_keys" || true
