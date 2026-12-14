@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      build_number:
+        description: "手动指定 Build 号，留空则按 ASC 自动递增"
+        required: false
+        type: string
+        default: ""
   push:
     branches: [main]
     paths-ignore:
@@ -169,17 +174,28 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          INPUT_BUILD_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.build_number || '' }}
         run: |
           set -euo pipefail
           PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           XCODE_PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$PROFILES_DIR" "$XCODE_PROFILES_DIR"
 
-          BUILD_NUMBER=$("$ASC_PYTHON" scripts/asc_release.py next-build \
+          AUTO_BUILD_NUMBER=$("$ASC_PYTHON" scripts/asc_release.py next-build \
             --key-id "$ASC_KEY_ID" \
             --issuer-id "$ASC_ISSUER_ID" \
             --p8 "$ASC_P8_PATH" \
             --app-id "$ASC_APP_ID")
+          if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+            if ! [[ "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]] || [ "$INPUT_BUILD_NUMBER" -lt "$AUTO_BUILD_NUMBER" ]; then
+              echo "::error::Invalid build_number '$INPUT_BUILD_NUMBER' (must be integer >= $AUTO_BUILD_NUMBER)"
+              exit 1
+            fi
+            BUILD_NUMBER="$INPUT_BUILD_NUMBER"
+            echo "[ok] using manual build_number=$BUILD_NUMBER (ASC auto=$AUTO_BUILD_NUMBER)"
+          else
+            BUILD_NUMBER="$AUTO_BUILD_NUMBER"
+          fi
 
           MARKETING_VERSION=$(xcodebuild \
             -project DailyWallpaperForBing.xcodeproj \

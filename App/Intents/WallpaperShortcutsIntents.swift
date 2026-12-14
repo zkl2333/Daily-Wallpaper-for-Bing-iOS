@@ -16,19 +16,19 @@ enum ShortcutCanvasPreset: String, AppEnum {
     static var caseDisplayRepresentations: [ShortcutCanvasPreset: DisplayRepresentation] {
         [
             .iphonePortrait: DisplayRepresentation(
-                title: "iPhone Portrait (1290×2796)",
-                subtitle: "19.5:9 Super Retina full-bleed portrait"
+                title: "Phone Portrait (1290×2796)",
+                subtitle: "19.5:9 full-bleed portrait"
             ),
             .iphoneDuoCover: DisplayRepresentation(
-                title: "iPhone Duo Cover (1398×2034)",
+                title: "Foldable Cover (1398×2034)",
                 subtitle: "5.4-inch folded outer display ratio"
             ),
             .iphoneDuoUnfolded: DisplayRepresentation(
-                title: "iPhone Duo Unfolded (2670×1878)",
+                title: "Foldable Unfolded (2670×1878)",
                 subtitle: "7.6-inch 14.2:10 unfolded inner display"
             ),
             .ipad4K: DisplayRepresentation(
-                title: "iPad Full 4K UHD (3840×2160)",
+                title: "Tablet Full 4K UHD (3840×2160)",
                 subtitle: "Crisp 4K widescreen for portrait & landscape"
             )
         ]
@@ -48,7 +48,7 @@ struct FetchDailyBingWallpaperIntent: AppIntent {
     static var title: LocalizedStringResource = "Get Today's Featured Wallpaper"
 
     static var description = IntentDescription(
-        "Downloads today's UHD Bing wallpaper tailored to your iPhone, iPhone Duo, or iPad screen, ready to connect directly to Apple Shortcuts' Set Wallpaper Photo action."
+        "Downloads today's UHD Bing wallpaper tailored to your device screen, ready to connect directly to the Set Wallpaper Photo action."
     )
 
     static var openAppWhenRun: Bool = false
