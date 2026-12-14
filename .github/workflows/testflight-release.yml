@@ -1,0 +1,382 @@
+name: TestFlight Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_notes:
+        description: "TestFlight Beta 更新说明（zh-Hans，可选）"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "仅执行签名打包与 IPA 校验，不上传 TestFlight"
+        required: false
+        type: boolean
+        default: false
+      distribute_external:
+        description: "构建 VALID 后自动关联外部测试组并提交 Beta 审核"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - ".github/workflows/pr-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-release
+  cancel-in-progress: false
+
+jobs:
+  testflight-release:
+    name: Build, Sign & Upload TestFlight
+    if: github.event_name == 'workflow_dispatch' || vars.AUTO_TESTFLIGHT == 'true'
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      APP_BUNDLE_ID: com.zkl2333.dailywallpaper
+      WIDGET_BUNDLE_ID: com.zkl2333.dailywallpaper.widget
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || 'FF626RNCT6' }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+      DISTRIBUTE_EXTERNAL: ${{ github.event_name == 'workflow_dispatch' && inputs.distribute_external || false }}
+      TEST_NOTES: ${{ github.event_name == 'workflow_dispatch' && inputs.test_notes || '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run static security & integrity gate
+        run: python3 scripts/ci_security_check.py
+
+      - name: Validate required secrets and variables
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_DIST_CERT_P12_BASE64: ${{ secrets.APPLE_DIST_CERT_P12_BASE64 }}
+          APPLE_DIST_CERT_PASSWORD: ${{ secrets.APPLE_DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${ASC_APP_ID:-}" ]; then
+            echo "::error::Repository variable ASC_APP_ID is required. Please set it in Settings -> Secrets and variables -> Actions -> Variables."
+            missing=1
+          fi
+          for var_name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_DIST_CERT_P12_BASE64 APPLE_DIST_CERT_PASSWORD; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "::error::Repository secret $var_name is required. Please configure it in Settings -> Secrets and variables -> Actions -> Secrets."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "[ok] All required secrets and variables are present (Team ID: $APPLE_TEAM_ID, App ID: $ASC_APP_ID)"
+
+      - name: Setup Python environment for ASC API helper
+        run: |
+          set -euo pipefail
+          VENV_DIR="$RUNNER_TEMP/asc-venv"
+          python3 -m venv "$VENV_DIR"
+          "$VENV_DIR/bin/pip" install --quiet --upgrade pip
+          "$VENV_DIR/bin/pip" install --quiet PyJWT cryptography
+          echo "ASC_PYTHON=$VENV_DIR/bin/python" >> "$GITHUB_ENV"
+
+      - name: Prepare ephemeral ASC key, distribution certificate & isolated keychain
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_DIST_CERT_P12_BASE64: ${{ secrets.APPLE_DIST_CERT_P12_BASE64 }}
+          APPLE_DIST_CERT_PASSWORD: ${{ secrets.APPLE_DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ASC_KEYS_DIR="$RUNNER_TEMP/asc_keys"
+          SIGNING_DIR="$RUNNER_TEMP/signing"
+          mkdir -p "$ASC_KEYS_DIR" "$SIGNING_DIR"
+          chmod 700 "$ASC_KEYS_DIR" "$SIGNING_DIR"
+
+          ASC_P8_PATH="$ASC_KEYS_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$ASC_P8_PATH"
+          chmod 600 "$ASC_P8_PATH"
+
+          P12_PATH="$SIGNING_DIR/dist.p12"
+          printf '%s' "$APPLE_DIST_CERT_P12_BASE64" | tr -d '\r\n ' | base64 --decode > "$P12_PATH"
+          chmod 600 "$P12_PATH"
+
+          CERT_PEM="$SIGNING_DIR/dist.cert.pem"
+          export P12_PASS="$APPLE_DIST_CERT_PASSWORD"
+          if openssl pkcs12 -in "$P12_PATH" -clcerts -nokeys -passin env:P12_PASS -legacy -out "$CERT_PEM" 2>/dev/null; then
+            :
+          else
+            openssl pkcs12 -in "$P12_PATH" -clcerts -nokeys -passin env:P12_PASS -out "$CERT_PEM"
+          fi
+          CERT_SERIAL=$(openssl x509 -in "$CERT_PEM" -noout -serial | sed 's/^serial=//')
+          CERT_SUBJECT=$(openssl x509 -in "$CERT_PEM" -noout -subject)
+          if [ -z "$CERT_SERIAL" ]; then
+            echo "::error::Failed to extract certificate serial number from APPLE_DIST_CERT_P12_BASE64"
+            exit 1
+          fi
+          echo "[ok] Extracted distribution certificate ($CERT_SUBJECT, serial=$CERT_SERIAL)"
+
+          KC_PATH="$SIGNING_DIR/build.keychain-db"
+          KC_PASS=$(openssl rand -hex 24)
+          echo "::add-mask::$KC_PASS"
+
+          security create-keychain -p "$KC_PASS" "$KC_PATH"
+          security set-keychain-settings -lut 21600 "$KC_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+          security import "$P12_PATH" -P "$APPLE_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH"
+
+          EXISTING_KCS=$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$KC_PATH" $EXISTING_KCS
+          security find-identity -v -p codesigning "$KC_PATH"
+
+          {
+            echo "ASC_KEYS_DIR=$ASC_KEYS_DIR"
+            echo "ASC_P8_PATH=$ASC_P8_PATH"
+            echo "CERT_SERIAL=$CERT_SERIAL"
+            echo "KC_PATH=$KC_PATH"
+          } >> "$GITHUB_ENV"
+
+      - name: Resolve build number & ensure App/Widget provisioning profiles
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          XCODE_PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR" "$XCODE_PROFILES_DIR"
+
+          BUILD_NUMBER=$("$ASC_PYTHON" scripts/asc_release.py next-build \
+            --key-id "$ASC_KEY_ID" \
+            --issuer-id "$ASC_ISSUER_ID" \
+            --p8 "$ASC_P8_PATH" \
+            --app-id "$ASC_APP_ID")
+
+          MARKETING_VERSION=$(xcodebuild \
+            -project DailyWallpaperForBing.xcodeproj \
+            -scheme DailyWallpaperForBing \
+            -configuration Release \
+            -showBuildSettings 2>/dev/null | awk -F' = ' '/MARKETING_VERSION = / {print $2; exit}')
+          MARKETING_VERSION="${MARKETING_VERSION:-1.0.0}"
+
+          APP_PROF_JSON=$("$ASC_PYTHON" scripts/asc_release.py ensure-profile \
+            --key-id "$ASC_KEY_ID" \
+            --issuer-id "$ASC_ISSUER_ID" \
+            --p8 "$ASC_P8_PATH" \
+            --bundle-id "$APP_BUNDLE_ID" \
+            --cert-serial "$CERT_SERIAL" \
+            --output-dir "$PROFILES_DIR")
+
+          WIDGET_PROF_JSON=$("$ASC_PYTHON" scripts/asc_release.py ensure-profile \
+            --key-id "$ASC_KEY_ID" \
+            --issuer-id "$ASC_ISSUER_ID" \
+            --p8 "$ASC_P8_PATH" \
+            --bundle-id "$WIDGET_BUNDLE_ID" \
+            --cert-serial "$CERT_SERIAL" \
+            --output-dir "$PROFILES_DIR")
+
+          APP_PROFILE_NAME=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$APP_PROF_JSON")
+          APP_PROFILE_UUID=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["uuid"])' "$APP_PROF_JSON")
+          APP_PROFILE_PATH=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["path"])' "$APP_PROF_JSON")
+
+          WIDGET_PROFILE_NAME=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$WIDGET_PROF_JSON")
+          WIDGET_PROFILE_UUID=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["uuid"])' "$WIDGET_PROF_JSON")
+          WIDGET_PROFILE_PATH=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["path"])' "$WIDGET_PROF_JSON")
+
+          cp "$APP_PROFILE_PATH" "$XCODE_PROFILES_DIR/${APP_PROFILE_UUID}.mobileprovision"
+          cp "$WIDGET_PROFILE_PATH" "$XCODE_PROFILES_DIR/${WIDGET_PROFILE_UUID}.mobileprovision"
+
+          echo "[ok] Version=$MARKETING_VERSION Build=$BUILD_NUMBER"
+          echo "[ok] App Profile:    $APP_PROFILE_NAME ($APP_PROFILE_UUID)"
+          echo "[ok] Widget Profile: $WIDGET_PROFILE_NAME ($WIDGET_PROFILE_UUID)"
+
+          {
+            echo "BUILD_NUMBER=$BUILD_NUMBER"
+            echo "MARKETING_VERSION=$MARKETING_VERSION"
+            echo "APP_PROFILE_NAME=$APP_PROFILE_NAME"
+            echo "APP_PROFILE_UUID=$APP_PROFILE_UUID"
+            echo "WIDGET_PROFILE_NAME=$WIDGET_PROFILE_NAME"
+            echo "WIDGET_PROFILE_UUID=$WIDGET_PROFILE_UUID"
+          } >> "$GITHUB_ENV"
+
+      - name: Archive signed iOS application
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/DailyWallpaperForBing.xcarchive"
+          xcodebuild \
+            -project DailyWallpaperForBing.xcodeproj \
+            -scheme DailyWallpaperForBing \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            APP_PROFILE_SPECIFIER="$APP_PROFILE_NAME" \
+            WIDGET_PROFILE_SPECIFIER="$WIDGET_PROFILE_NAME" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KC_PATH" \
+            archive
+          echo "ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
+
+      - name: Export App Store IPA
+        run: |
+          set -euo pipefail
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          EXPORT_OPTIONS_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          mkdir -p "$EXPORT_DIR"
+
+          "$ASC_PYTHON" - "$EXPORT_OPTIONS_PLIST" <<'PY'
+          import os, plistlib, sys
+          data = {
+              "method": "app-store-connect",
+              "signingStyle": "manual",
+              "teamID": os.environ["APPLE_TEAM_ID"],
+              "signingCertificate": "Apple Distribution",
+              "stripSwiftSymbols": True,
+              "uploadSymbols": True,
+              "provisioningProfiles": {
+                  os.environ["APP_BUNDLE_ID"]: os.environ["APP_PROFILE_NAME"],
+                  os.environ["WIDGET_BUNDLE_ID"]: os.environ["WIDGET_PROFILE_NAME"],
+              },
+          }
+          with open(sys.argv[1], "wb") as f:
+              plistlib.dump(data, f)
+          PY
+
+          plutil -lint "$EXPORT_OPTIONS_PLIST"
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS_PLIST" \
+            -exportPath "$EXPORT_DIR"
+
+          IPA_PATH=$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' | head -n 1)
+          if [ -z "$IPA_PATH" ] || [ ! -f "$IPA_PATH" ]; then
+            echo "::error::Exported IPA not found in $EXPORT_DIR"
+            exit 1
+          fi
+          echo "[ok] Exported IPA: $IPA_PATH"
+          echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
+
+      - name: Inspect IPA for PrivacyInfo.xcprivacy, Bundle IDs & Build Number
+        run: |
+          set -euo pipefail
+          INSPECT_DIR="$RUNNER_TEMP/ipa_inspect"
+          rm -rf "$INSPECT_DIR"
+          mkdir -p "$INSPECT_DIR"
+          unzip -q "$IPA_PATH" -d "$INSPECT_DIR"
+
+          APP_BUNDLE="$INSPECT_DIR/Payload/DailyWallpaperForBing.app"
+          WIDGET_BUNDLE="$APP_BUNDLE/PlugIns/DailyWallpaperWidgetExtension.appex"
+
+          test -f "$APP_BUNDLE/PrivacyInfo.xcprivacy" || { echo "::error::Missing App PrivacyInfo.xcprivacy in IPA"; exit 1; }
+          test -f "$WIDGET_BUNDLE/PrivacyInfo.xcprivacy" || { echo "::error::Missing Widget PrivacyInfo.xcprivacy in IPA"; exit 1; }
+          plutil -lint "$APP_BUNDLE/PrivacyInfo.xcprivacy"
+          plutil -lint "$WIDGET_BUNDLE/PrivacyInfo.xcprivacy"
+
+          APP_BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_BUNDLE/Info.plist")
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_BUNDLE/Info.plist")
+          APP_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_BUNDLE/Info.plist")
+
+          WIDGET_BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGET_BUNDLE/Info.plist")
+          WIDGET_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$WIDGET_BUNDLE/Info.plist")
+          WIDGET_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$WIDGET_BUNDLE/Info.plist")
+
+          [ "$APP_BID" = "$APP_BUNDLE_ID" ] || { echo "::error::IPA App Bundle ID mismatch: $APP_BID"; exit 1; }
+          [ "$WIDGET_BID" = "$WIDGET_BUNDLE_ID" ] || { echo "::error::IPA Widget Bundle ID mismatch: $WIDGET_BID"; exit 1; }
+          [ "$APP_BUILD" = "$BUILD_NUMBER" ] || { echo "::error::IPA App Build mismatch: $APP_BUILD != $BUILD_NUMBER"; exit 1; }
+          [ "$WIDGET_BUILD" = "$BUILD_NUMBER" ] || { echo "::error::IPA Widget Build mismatch: $WIDGET_BUILD != $BUILD_NUMBER"; exit 1; }
+
+          echo "[ok] IPA verified:"
+          echo "  App:    $APP_BID v$APP_VER ($APP_BUILD)"
+          echo "  Widget: $WIDGET_BID v$WIDGET_VER ($WIDGET_BUILD)"
+
+      - name: Upload to TestFlight & finalize ASC metadata
+        if: env.DRY_RUN != 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          API_PRIVATE_KEYS_DIR="$ASC_KEYS_DIR" xcrun altool \
+            --upload-app \
+            --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+          BUILD_ID=$("$ASC_PYTHON" scripts/asc_release.py wait-valid \
+            --key-id "$ASC_KEY_ID" \
+            --issuer-id "$ASC_ISSUER_ID" \
+            --p8 "$ASC_P8_PATH" \
+            --app-id "$ASC_APP_ID" \
+            --marketing-version "$MARKETING_VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --timeout-seconds 1200)
+
+          echo "ASC_BUILD_ID=$BUILD_ID" >> "$GITHUB_ENV"
+
+          if [ -n "${TEST_NOTES:-}" ]; then
+            "$ASC_PYTHON" scripts/asc_release.py set-notes \
+              --key-id "$ASC_KEY_ID" \
+              --issuer-id "$ASC_ISSUER_ID" \
+              --p8 "$ASC_P8_PATH" \
+              --build-id "$BUILD_ID" \
+              --locale zh-Hans \
+              --notes "$TEST_NOTES"
+          fi
+
+          EXT_STATE="skipped"
+          if [ "${DISTRIBUTE_EXTERNAL:-false}" = "true" ]; then
+            EXT_JSON=$("$ASC_PYTHON" scripts/asc_release.py distribute-external \
+              --key-id "$ASC_KEY_ID" \
+              --issuer-id "$ASC_ISSUER_ID" \
+              --p8 "$ASC_P8_PATH" \
+              --app-id "$ASC_APP_ID" \
+              --build-id "$BUILD_ID" \
+              --json)
+            EXT_STATE=$("$ASC_PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1]).get("externalBuildState","UNKNOWN"))' "$EXT_JSON")
+          fi
+          echo "EXT_STATE=$EXT_STATE" >> "$GITHUB_ENV"
+
+      - name: Write release summary
+        if: success()
+        run: |
+          {
+            echo "## Daily Wallpaper for Bing — TestFlight Release"
+            echo ""
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Mode | $([ "${DRY_RUN:-false}" = "true" ] && echo "Dry Run (no upload)" || echo "Uploaded to TestFlight") |"
+            echo "| Version | \`${MARKETING_VERSION}\` (\`${BUILD_NUMBER}\`) |"
+            echo "| App Bundle ID | \`${APP_BUNDLE_ID}\` |"
+            echo "| Widget Bundle ID | \`${WIDGET_BUNDLE_ID}\` |"
+            echo "| Team ID | \`${APPLE_TEAM_ID}\` |"
+            echo "| ASC Build ID | \`${ASC_BUILD_ID:-N/A}\` |"
+            echo "| External Distribution | \`${EXT_STATE:-skipped}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keychain, profiles and secrets
+        if: always()
+        run: |
+          set +e
+          if [ -n "${KC_PATH:-}" ] && [ -f "$KC_PATH" ]; then
+            security delete-keychain "$KC_PATH" || true
+          fi
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            [ -n "${APP_PROFILE_UUID:-}" ] && rm -f "$dir/${APP_PROFILE_UUID}.mobileprovision"
+            [ -n "${WIDGET_PROFILE_UUID:-}" ] && rm -f "$dir/${WIDGET_PROFILE_UUID}.mobileprovision"
+          done
+          rm -rf "$RUNNER_TEMP/asc_keys" "$RUNNER_TEMP/signing" "$RUNNER_TEMP/ipa_inspect" "$RUNNER_TEMP/ExportOptions.plist"

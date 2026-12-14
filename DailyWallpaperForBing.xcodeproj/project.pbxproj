@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0137C038BB4F40C9C321C069 /* ImageStudioProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A122D8273160CB90C3BF65 /* ImageStudioProcessor.swift */; };
+		040696DED09A595F5376EB3F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1CC1F08632ADE57DABA2949 /* PrivacyInfo.xcprivacy */; };
 		23A6F8CB0ACC770A69C1DB74 /* AdaptiveRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F696C2DB582E588760C117 /* AdaptiveRootView.swift */; };
 		338022F868D78313AAE750DA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BA68DB132D0C6EA19251006 /* Assets.xcassets */; };
 		396E44291B0A150F855EA4C6 /* DailyWallpaperWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D100B6E84E7595DE4FB673 /* DailyWallpaperWidget.swift */; };
@@ -22,6 +23,7 @@
 		62B019DE8DD39F6FF30690E8 /* SharedBingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8EBEBDE4C62A85E8FB133D0 /* SharedBingService.swift */; };
 		78433AF29526124401884D73 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A1B831E50D8D1235965E98 /* AppViewModel.swift */; };
 		7C5E42CDEFAFCBB6E520517F /* WallpaperStudioSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF4B18B03BA65B9344E82C2D /* WallpaperStudioSheet.swift */; };
+		B6B2C849E76D28ECCFD47F1C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1CC1F08632ADE57DABA2949 /* PrivacyInfo.xcprivacy */; };
 		CAC8C6BE5C7E951C61DEE3D5 /* DailyWallpaperForBingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F2868C5370ECD7747F83906 /* DailyWallpaperForBingTests.swift */; };
 		FA4F0618D67E1005DA441E59 /* ShortcutsAndSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD4C6953BFFEFB8C69A69B7 /* ShortcutsAndSettingsViews.swift */; };
 		FF52CFE16469164CC402D453 /* SharedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EDB0AA5B686021507B927D /* SharedModels.swift */; };
@@ -69,6 +71,7 @@
 		74619D4ECCC0C6CCD43DAA3E /* DailyWallpaperForBingApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyWallpaperForBingApp.swift; sourceTree = "<group>"; };
 		9BA68DB132D0C6EA19251006 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9CD4C6953BFFEFB8C69A69B7 /* ShortcutsAndSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutsAndSettingsViews.swift; sourceTree = "<group>"; };
+		A1CC1F08632ADE57DABA2949 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B6A1B831E50D8D1235965E98 /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
 		C8EBEBDE4C62A85E8FB133D0 /* SharedBingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBingService.swift; sourceTree = "<group>"; };
 		DF4B18B03BA65B9344E82C2D /* WallpaperStudioSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperStudioSheet.swift; sourceTree = "<group>"; };
@@ -157,6 +160,7 @@
 		DC8ACF3C92130ACA48CC35AB /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				A1CC1F08632ADE57DABA2949 /* PrivacyInfo.xcprivacy */,
 				C8EBEBDE4C62A85E8FB133D0 /* SharedBingService.swift */,
 				62167E1530E05A4B606EFD1B /* SharedLocalization.swift */,
 				13EDB0AA5B686021507B927D /* SharedModels.swift */,
@@ -208,6 +212,7 @@
 			buildConfigurationList = C14E962681A25AE098D8B659 /* Build configuration list for PBXNativeTarget "DailyWallpaperWidgetExtension" */;
 			buildPhases = (
 				C082049C39E29B07CB485C43 /* Sources */,
+				716867B7354B5B71BE2E15EA /* Resources */,
 			);
 			buildRules = (
 			);
@@ -290,6 +295,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				338022F868D78313AAE750DA /* Assets.xcassets in Resources */,
+				040696DED09A595F5376EB3F /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		716867B7354B5B71BE2E15EA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B6B2C849E76D28ECCFD47F1C /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -354,10 +368,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper;
+				PROVISIONING_PROFILE_SPECIFIER = "$(APP_PROFILE_SPECIFIER)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -367,6 +381,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_PROFILE_SPECIFIER = "";
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -422,6 +437,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				WIDGET_PROFILE_SPECIFIER = "";
 			};
 			name = Release;
 		};
@@ -435,7 +451,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DailyWallpaperForBing.app/DailyWallpaperForBing";
@@ -448,7 +464,8 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				INFOPLIST_FILE = Widget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper.widget;
+				PROVISIONING_PROFILE_SPECIFIER = "$(WIDGET_PROFILE_SPECIFIER)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -465,7 +482,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DailyWallpaperForBing.app/DailyWallpaperForBing";
@@ -476,6 +493,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_PROFILE_SPECIFIER = "";
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -538,6 +556,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				WIDGET_PROFILE_SPECIFIER = "";
 			};
 			name = Debug;
 		};
@@ -547,7 +566,8 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				INFOPLIST_FILE = Widget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper.widget;
+				PROVISIONING_PROFILE_SPECIFIER = "$(WIDGET_PROFILE_SPECIFIER)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -559,10 +579,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.biner6.dailywallpaperforbing;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zkl2333.dailywallpaper;
+				PROVISIONING_PROFILE_SPECIFIER = "$(APP_PROFILE_SPECIFIER)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

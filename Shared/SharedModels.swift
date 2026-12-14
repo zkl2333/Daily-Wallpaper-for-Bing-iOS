@@ -6,7 +6,7 @@ enum AppInfo {
     static let version = "1.0.0"
     static let githubRepoUrl = "https://github.com/biner6-coder/Daily-Wallpaper-for-Bing-iOS"
     static let privacyPolicyUrl = "https://github.com/biner6-coder/Daily-Wallpaper-for-Bing-iOS/blob/main/PRIVACY.md"
-    static let sharedSuiteName = "group.com.biner6.dailywallpaperforbing"
+    static let sharedSuiteName = "group.com.zkl2333.dailywallpaper"
 }
 
 /// Four hardware-tailored export & preview aspect ratios covering iPhone, iPhone Duo (Folded & Unfolded), and iPad.

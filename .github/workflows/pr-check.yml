@@ -1,0 +1,70 @@
+name: PR Security & iOS Build Check
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-security-and-build:
+    name: Security Gate & Unsigned iOS Build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run static security & integrity gate
+        run: python3 scripts/ci_security_check.py
+
+      - name: Unsigned iOS device build (App + Widget Extension)
+        run: |
+          xcodebuild \
+            -project DailyWallpaperForBing.xcodeproj \
+            -scheme DailyWallpaperForBing \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            build
+
+      - name: Verify PrivacyInfo.xcprivacy and Bundle IDs in build products
+        run: |
+          set -euo pipefail
+          PRODUCTS_DIR="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphoneos"
+          APP_BUNDLE="$PRODUCTS_DIR/DailyWallpaperForBing.app"
+          WIDGET_BUNDLE="$APP_BUNDLE/PlugIns/DailyWallpaperWidgetExtension.appex"
+
+          APP_PRIVACY="$APP_BUNDLE/PrivacyInfo.xcprivacy"
+          WIDGET_PRIVACY="$WIDGET_BUNDLE/PrivacyInfo.xcprivacy"
+
+          test -f "$APP_PRIVACY" || { echo "::error::Missing $APP_PRIVACY"; exit 1; }
+          test -f "$WIDGET_PRIVACY" || { echo "::error::Missing $WIDGET_PRIVACY"; exit 1; }
+
+          plutil -lint "$APP_PRIVACY"
+          plutil -lint "$WIDGET_PRIVACY"
+
+          APP_BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_BUNDLE/Info.plist")
+          WIDGET_BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$WIDGET_BUNDLE/Info.plist")
+
+          if [ "$APP_BID" != "com.zkl2333.dailywallpaper" ]; then
+            echo "::error::Unexpected App CFBundleIdentifier: $APP_BID"
+            exit 1
+          fi
+          if [ "$WIDGET_BID" != "com.zkl2333.dailywallpaper.widget" ]; then
+            echo "::error::Unexpected Widget CFBundleIdentifier: $WIDGET_BID"
+            exit 1
+          fi
+
+          echo "[ok] Verified PrivacyInfo.xcprivacy & Bundle IDs:"
+          echo "  App:    $APP_BID ($APP_PRIVACY)"
+          echo "  Widget: $WIDGET_BID ($WIDGET_PRIVACY)"
